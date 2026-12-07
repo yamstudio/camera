@@ -6,7 +6,7 @@ Personal CLI that reads a hand-maintained photography log (Excel spreadsheet: on
 
 - `src/cleopatra/cli.py`: the whole app. A `click` group `main` with one command, `sync`. It reads the spreadsheet with polars (`read_excel`, fastexcel backend), derives columns (combined date/time, GPS ref letters, GPS in degrees/minutes/seconds, `BBBBSSSS.JPG` file name from Batch + Seq), and currently **prints one `exiftool` shell command per row to stdout**. It does not touch any photo.
 - `pyproject.toml` / `pdm.lock`: PDM project, `requires-python >=3.14`, `distribution = false`. Script alias `cli` is defined under `[tool.pdm.scripts]`.
-- No tests, no CI, no README.
+- No tests, no CI. `README.md` is a heading and one line.
 
 ## Environment
 
@@ -45,7 +45,7 @@ An iOS app for use while shooting on a film camera (the owner's Nikon F2). At th
 
 ## Known deficiencies
 
-- No tests, README, or CI. `pyproject.toml` references `README.md`, which doesn't exist.
+- No tests or CI.
 - `numpy` is declared as a dependency but isn't used by the code and isn't installed in `.venv` or in `pdm.lock`; lock and manifest are out of sync.
 - Generated shell commands interpolate values inside single quotes with no escaping, so an apostrophe in any cell (for example a lens name) breaks or injects into the command. Moot once EXIF is written in Python.
 - `sync`'s docstring mentions a "target file" that doesn't exist; `Notes` is read but unused.

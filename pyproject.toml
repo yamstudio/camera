@@ -1,5 +1,5 @@
 [project]
-name = "feilam"
+name = "cleopatra"
 dynamic = ["version"]
 description = "Excel to EXIF"
 dependencies =  [
@@ -17,7 +17,7 @@ readme = "README.md"
 license = {text = "MIT"}
 
 [tool.pdm.scripts]
-cli = {call = "src.feilam.cli:main"}
+cli = {call = "src.cleopatra.cli:main"}
 
 [build-system]
 requires = ["pdm-backend"]

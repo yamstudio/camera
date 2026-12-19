@@ -1,40 +1,28 @@
-from click import command, group, option
-from polars import col, concat_str, lit, read_excel, when
+from pathlib import Path
+
+from click import Path as ClickPath, echo, group, option
+from polars import DataFrame, col, concat_str, lit, read_excel
 from polars.datatypes import Date, Decimal, Time, String, Int32
 
-def _to_dms(dd_col: str):
-  degree = col(dd_col).abs().floor().cast(Int32)
-  minute = ((col(dd_col).abs() - degree) * 60).floor().cast(Int32)
-  second = ((((col(dd_col).abs() - degree) * 60) - minute) * 60).cast(Decimal(scale=4, precision=6))
-  return concat_str([degree, minute, second], separator=' ')
+from .exif import build_exif, write_exif
 
-def _to_command():
-  return concat_str([
-    lit("exiftool -overwrite_original_in_place "),
-    lit("-Model='"), col("Model"), lit("' "),
-    lit("-Make='"), col("Make"), lit("' "),
-    lit("-LensMake='"), col("Lens Make"), lit("' "),
-    lit("-LensModel='"), col("Lens Model"), lit("' "),
-    lit("-LensInfo='"), col("Lens Info"), lit("' "),
-    lit("-ISO="), col("ISO"), lit(" "),
-    lit("-FocalLength="), col("Focal Length"), lit(" "),
-    lit("-ExposureTime='"), col("Exposure Time"), lit("' "), 
-    lit("-FNumber='"), col("F Number"), lit("' "),
-    lit("-DateTime='"), col("Date Time"), lit("' "),
-    lit("-DateTimeOriginal='"), col("Date Time"), lit("' "),
-    lit("-CreateDate='"), col("Date Time"), lit("' "),
-    lit("-ModifyDate='"), col("Date Time"), lit("' "),
-    lit("-OffsetTime='"), col("Time Zone"), lit("' "), 
-    lit("-OffsetTimeOriginal='"), col("Time Zone"), lit("' "), 
-    lit("-OffsetTimeDigitized='"), col("Time Zone"), lit("' "), 
-    lit("-GPSLatitudeRef='"), col("GPS Latitude Ref"), lit("' "), 
-    lit("-GPSLatitude='"), col("GPS Latitude DMS"), lit("' "), 
-    lit("-GPSLongitudeRef='"), col("GPS Longitude Ref"), lit("' "), 
-    lit("-GPSLongitude='"), col("GPS Longitude DMS"), lit("' "), 
-    lit("-GPSAltitudeRef=0 "), 
-    lit("-GPSAltitude="), col("GPS Altitude"), lit(" "),
-    col("File Name")
-  ])
+def _derive(df: DataFrame) -> DataFrame:
+  """Add the columns the EXIF builder and the file lookup need. No I/O."""
+  return df.with_columns(
+    concat_str(
+      [
+        col("Date").dt.strftime("%Y:%m:%d "),
+        col("Time").dt.strftime("%H:%M:%S")
+      ]
+    ).alias("Date Time"),
+    concat_str(
+      [
+        col("Batch").cast(String).str.zfill(8),
+        col("Seq").cast(String).str.zfill(4),
+        lit(".JPG")
+      ]
+    ).alias("File Name")
+  )
 
 @group()
 def main():
@@ -42,14 +30,15 @@ def main():
 
 @main.command()
 @option('--source', '-s', required=True, help='Source parameters file')
-@option('--model', required=True, default="NIKON F2")
-@option('--make', required=True, default="NIKON CORPORATION")
-def sync(source: str, model: str, make: str):
+@option('--directory', '-d', default='.', type=ClickPath(file_okay=False, path_type=Path), show_default=True, help='Folder holding the JPEGs')
+@option('--model', default="NIKON F2", show_default=True)
+@option('--make', default="NIKON CORPORATION", show_default=True)
+@option('--dry-run', is_flag=True, help='Report what would be written without touching any photo')
+def sync(source: str, directory: Path, model: str, make: str, dry_run: bool):
     """
-    Sync parameters from the source file to the target file.
+    Write EXIF from the source log into the matching JPEGs in the directory.
     """
-    # Load parameters from the source file
-    df = read_excel(
+    df = _derive(read_excel(
       source,
       schema_overrides={
         "Date": Date,
@@ -69,35 +58,25 @@ def sync(source: str, model: str, make: str):
         "Seq": Int32,
         "Notes": String,
       }
-    ).with_columns(
-      concat_str(
-        [
-          col("Date").dt.strftime("%Y:%m:%d "),
-          col("Time").dt.strftime("%H:%M:%S"),
-          col("Time Zone")
-        ]
-      ).alias("Date Time"),
-      when(col('GPS Latitude') >= 0)
-        .then(lit('N'))
-        .otherwise(lit('S'))
-        .alias('GPS Latitude Ref'),
-      _to_dms('GPS Latitude').alias('GPS Latitude DMS'),
-      when(col('GPS Longitude') >= 0)
-        .then(lit('E'))
-        .otherwise(lit('W'))
-        .alias('GPS Longitude Ref'),
-      _to_dms('GPS Longitude').alias('GPS Longitude DMS'),
-      lit(model).alias('Model'),
-      lit(make).alias('Make'),
-      concat_str(
-        [
-          col("Batch").cast(String).str.zfill(8),
-          col("Seq").cast(String).str.zfill(4),
-          lit(".JPG")
-        ]
-      ).alias("File Name")
-    )
+    ))
 
-    # TODO: we probably should modify the file in place, not using exiftool
-    for row in df.select(_to_command()).to_series().to_list():
-      print(row)
+    written = skipped = failed = 0
+    for row in df.iter_rows(named=True):
+      path = directory / row["File Name"]
+      if not path.is_file():
+        echo(f'skip {path}: no such file', err=True)
+        skipped += 1
+        continue
+      try:
+        exif = build_exif(row, make=make, model=model)
+        if not dry_run:
+          write_exif(path, exif)
+      except Exception as error:
+        echo(f'fail {path}: {error}', err=True)
+        failed += 1
+        continue
+      echo(f'{"would write" if dry_run else "wrote"} {path}')
+      written += 1
+    echo(f'{written} written, {skipped} skipped, {failed} failed')
+    if failed:
+      raise SystemExit(1)

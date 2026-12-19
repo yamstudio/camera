@@ -4,25 +4,28 @@ Personal CLI that reads a hand-maintained photography log (Excel spreadsheet: on
 
 ## Layout
 
-- `src/cleopatra/cli.py`: the whole app. A `click` group `main` with one command, `sync`. It reads the spreadsheet with polars (`read_excel`, fastexcel backend), derives columns (combined date/time, GPS ref letters, GPS in degrees/minutes/seconds, `BBBBSSSS.JPG` file name from Batch + Seq), and currently **prints one `exiftool` shell command per row to stdout**. It does not touch any photo.
+- `src/cleopatra/cli.py`: a `click` group `main` with one command, `sync`. It reads the spreadsheet with polars (`read_excel`, fastexcel backend), derives the combined date/time and the `BBBBSSSS.JPG` file name from Batch + Seq (`_derive`), then writes EXIF into each matching JPEG in `--directory`. `--dry-run` reports without writing; missing files are skipped and reported.
+- `src/cleopatra/exif.py`: pure derivation (`build_exif`, `to_dms`, `to_rational`, `to_lens_specification`) plus `write_exif`, which merges over the file's existing EXIF with `piexif` and rewrites it in place without re-encoding the image.
+- `tests/`: pytest unit tests on invented data (`test_exif.py`), plus synthetic JPEGs made at test time.
 - `pyproject.toml` / `pdm.lock`: PDM project, `requires-python >=3.14`, `distribution = false`. Script alias `cli` is defined under `[tool.pdm.scripts]`.
-- No tests, no CI. `README.md` is a heading and one line.
+- No CI. `README.md` is a heading and one line.
 
 ## Environment
 
 - Runs on the owner's WSL2 machine only. Shell scripts should be zsh.
 - Python 3.14 in a local `.venv` (gitignored); deps managed by PDM.
-- `exiftool` is installed on the machine, but the direction is to stop depending on it (see below).
+- `exiftool` is no longer used by the project.
 
 ## Commands
 
 Verified:
+- `.venv/bin/python -m pytest -q` runs the suite.
 - `.venv/bin/python -c "import sys; sys.path.insert(0,'.'); from src.cleopatra.cli import main; main(['sync','--help'])"` works and prints help.
 - `pdm --version` works (2.29.7).
 
 Unverified (not run):
-- `pdm run cli sync -s <file.xlsx>`: the documented script alias; the `src.cleopatra.cli:main` path in pyproject looks odd, check it before relying on it.
-- Tests and lint: none exist.
+- `pdm run cli sync -s <file.xlsx>`: the documented script alias; the `src.cleopatra.cli:main` path in pyproject looks odd, check it before relying on it. The same `sync` was verified through the `python -c` form above, with `-d <dir>` and `--dry-run`, on a synthetic workbook.
+- Lint: none exists.
 
 ## Spreadsheet format (inferred from the code, no sample in the repo)
 
@@ -34,8 +37,9 @@ An iOS app for use while shooting on a film camera (the owner's Nikon F2). At th
 
 ## Direction (near term)
 
-- The `TODO` in `sync` says to write EXIF directly from Python instead of generating `exiftool` commands. The owner confirmed this is the intended direction. Pick and justify a library with the owner before adding a dependency.
-- The uncommitted `.filter(col("Batch") == 1081)` and the zero-pad change (8 to 4) in `cli.py` are a temporary hack for one roll. The filter should become a CLI option (e.g. `--batch`) rather than a hardcoded value.
+- EXIF is now written from Python with `piexif` (pure Python, no re-encode; chosen over `pyexiv2`, which wraps C++ exiv2). It is unmaintained since 2019, so the version is pinned `<1.2` and the unit tests are the safety net.
+- Intentional differences from the old exiftool command: no XMP `DateTime` (exiftool filed `-DateTime` under XMP by accident), EXIF dates carry no zone suffix (the zone lives in `OffsetTime*`, as exiftool already did), and a negative altitude sets `GPSAltitudeRef=1` instead of always 0.
+- Still open: a `--batch` filter option (the old hardcoded filter is gone) and the odd batch zero-pad width (8) vs. file-name scheme.
 
 ## Conventions
 
@@ -45,12 +49,10 @@ An iOS app for use while shooting on a film camera (the owner's Nikon F2). At th
 
 ## Known deficiencies
 
-- No tests or CI.
-- `numpy` is declared as a dependency but isn't used by the code and isn't installed in `.venv` or in `pdm.lock`; lock and manifest are out of sync.
-- Generated shell commands interpolate values inside single quotes with no escaping, so an apostrophe in any cell (for example a lens name) breaks or injects into the command. Moot once EXIF is written in Python.
-- `sync`'s docstring mentions a "target file" that doesn't exist; `Notes` is read but unused.
-- `--model` and `--make` are marked `required=True` but also have defaults.
-- Hardcoded `.JPG` extension and file-name scheme; no check that the target files exist.
+- No CI; tests are local only.
+- `numpy` is declared as a dependency but isn't used by the code. (The lock is back in sync since `pdm add piexif`.)
+- `Notes` is read but unused.
+- Hardcoded `.JPG` extension and file-name scheme. Missing target files are now skipped with a message.
 - Dependencies are current (locked Sept 2026) but Python 3.14 is required, so older interpreters won't work.
 
 ## Git workflow
